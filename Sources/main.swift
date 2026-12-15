@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         pendingURL = nil
         registerHotKey()
         setupDung()
+        Updater.shared.start()
         showWindow()
     }
 
@@ -497,6 +498,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         sub("Daum AI", [
             item("Daum AI 정보", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", mine: false),
+            { let i = item("업데이트 확인…", #selector(Updater.checkNow(_:)), "", mine: false)
+              i.target = Updater.shared; return i }(),
             .separator(),
             item("Daum AI 가리기", #selector(NSApplication.hide(_:)), "h", mine: false),
             item("기타 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], mine: false),
