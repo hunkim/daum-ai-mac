@@ -2,7 +2,7 @@ name: Build DMG
 on:
   push:
     branches: [main]
-    paths: ['Sources/**', 'Info.plist', 'entitlements.plist', 'build.sh', '.github/workflows/**']
+    paths: ['Sources/**', 'IconTool/**', 'web/ieum.html', 'Info.plist', 'entitlements.plist', 'build.sh', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: write

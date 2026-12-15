@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이음둥둥이</title>
+<style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+svg{display:block;width:100%;height:100%}
+svg *{transform-box:view-box}
+.bob{animation:float 2.8s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(-1px)}50%{transform:translateY(-7px)}}
+.shadow{transform-origin:50px 96px;animation:shade 2.8s ease-in-out infinite}
+@keyframes shade{0%,100%{transform:scaleX(1);opacity:.16}50%{transform:scaleX(.8);opacity:.1}}
+.squash{transform-origin:50px 94px;animation:squash 2.8s ease-in-out infinite}
+@keyframes squash{0%,100%{transform:scale(1.03,.97)}50%{transform:scale(.98,1.025)}}
+.star{transform-origin:50px 30.5px;animation:tw 1.9s ease-in-out infinite}
+@keyframes tw{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.2) rotate(10deg)}}
+.eye{transition:transform .07s ease-in}
+#e1{transform-origin:38px 53px}#e2{transform-origin:62px 53px}
+.shut .eye{transform:scaleY(.12)}
+#pupils{transition:transform .35s cubic-bezier(.3,.7,.4,1)}
+#happyEyes{display:none}
+.happy #openEyes{display:none}.happy #happyEyes{display:inline}
+.happy .blush{opacity:.85}
+.hop{transform-origin:50px 94px}
+.hopping .hop{animation:hop .5s cubic-bezier(.3,.7,.4,1)}
+@keyframes hop{0%{transform:translateY(0) scale(1.06,.94)}35%{transform:translateY(-10px) scale(.95,1.06)}70%{transform:translateY(0) scale(1.05,.95)}100%{transform:none}}
+.hopping .star{animation:tw .5s ease-in-out 1}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg viewBox="0 0 100 100" role="img" aria-label="이음둥둥이">
+<defs>
+ <clipPath id="c"><path d="M50 76C44 76 40 80 36 86C31 94 16 94 13 84C9 70 10 46 20 30C30 12 70 12 80 30C90 46 91 70 87 84C84 94 69 94 64 86C60 80 56 76 50 76Z"/></clipPath>
+ <linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff2346"/><stop offset=".55" stop-color="#ff4d6d"/><stop offset="1" stop-color="#3a8dff"/></linearGradient>
+ <radialGradient id="l" cx="12" cy="78" r="42" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a95bff"/><stop offset=".45" stop-color="#ff3d9a" stop-opacity=".85"/><stop offset="1" stop-color="#ff3d9a" stop-opacity="0"/></radialGradient>
+ <radialGradient id="r" cx="90" cy="66" r="40" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffc21a"/><stop offset=".5" stop-color="#ff9a1f" stop-opacity=".85"/><stop offset="1" stop-color="#ff9a1f" stop-opacity="0"/></radialGradient>
+ <radialGradient id="br" cx="80" cy="92" r="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22c7b8"/><stop offset="1" stop-color="#22c7b8" stop-opacity="0"/></radialGradient>
+ <radialGradient id="b" cx="50" cy="96" r="26" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3a8dff"/><stop offset="1" stop-color="#3a8dff" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse class="shadow" cx="50" cy="96" rx="24" ry="2.6" fill="#000"/>
+<g class="bob"><g class="hop"><g class="squash">
+ <g clip-path="url(#c)">
+  <rect width="100" height="100" fill="url(#base)"/>
+  <rect width="100" height="100" fill="url(#l)"/>
+  <rect width="100" height="100" fill="url(#r)"/>
+  <rect width="100" height="100" fill="url(#b)"/>
+  <rect width="100" height="100" fill="url(#br)"/>
+  <ellipse cx="34" cy="28" rx="9" ry="5" fill="#fff" opacity=".28" transform="rotate(-25 34 28)"/>
+ </g>
+ <path class="star" d="M50 22Q51.6 29 58 30.5Q51.6 32 50 39Q48.4 32 42 30.5Q48.4 29 50 22Z" fill="#fff"/>
+ <g id="openEyes"><g id="pupils">
+  <g class="eye" id="e1"><ellipse cx="38" cy="53" rx="5" ry="6.5" fill="#1b1730"/><circle cx="39.8" cy="50.6" r="1.8" fill="#fff"/></g>
+  <g class="eye" id="e2"><ellipse cx="62" cy="53" rx="5" ry="6.5" fill="#1b1730"/><circle cx="63.8" cy="50.6" r="1.8" fill="#fff"/></g>
+ </g></g>
+ <g id="happyEyes" fill="none" stroke="#1b1730" stroke-width="2.6" stroke-linecap="round"><path d="M33.5 55Q38 46 42.5 55"/><path d="M57.5 55Q62 46 66.5 55"/></g>
+ <g class="blush" fill="#ff96b4" opacity=".6"><ellipse cx="29" cy="62" rx="4.5" ry="2.6"/><ellipse cx="71" cy="62" rx="4.5" ry="2.6"/></g>
+ <path d="M46 62Q50 66 54 62" stroke="#1b1730" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+</g></g></g>
+</svg>
+<script>
+{
+const root=document.documentElement, eyes=document.getElementById('openEyes'), pupils=document.getElementById('pupils');
+let facing=-1.2;
+const blink=()=>{eyes.classList.add('shut');setTimeout(()=>eyes.classList.remove('shut'),110)};
+(function blinkLoop(){setTimeout(()=>{blink();if(Math.random()<.25)setTimeout(blink,230);blinkLoop()},2200+Math.random()*2800)})();
+(function lookLoop(){setTimeout(()=>{
+  const [x,y]=Math.random()<.35?[facing,0]:[Math.random()*5.2-2.6,Math.random()*3-1.6];
+  pupils.style.transform=`translate(${x}px,${y}px)`;lookLoop()},1400+Math.random()*2400)})();
+window.setFacing=left=>{facing=left?-1.2:1.2};
+window.setHappy=on=>{
+  root.classList.toggle('happy',on);
+  if(on){root.classList.remove('hopping');void root.getBoundingClientRect();root.classList.add('hopping');setTimeout(()=>root.classList.remove('hopping'),520)}
+};
+}
+</script>
+</body>
+</html>

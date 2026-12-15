@@ -18,11 +18,12 @@ echo "▸ 컴파일 (v$VERSION)"
 swiftc -O -o "$APP/Contents/MacOS/DaumAI" Sources/main.swift Sources/Updater.swift \
   -framework Cocoa -framework WebKit -framework Carbon
 cp Info.plist "$APP/Contents/Info.plist"
+cp web/ieum.html "$APP/Contents/Resources/ieum.html"   # 이음둥둥이 (SVG 애니메이션)
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "${BUILD_NUMBER:-1}" "$APP/Contents/Info.plist"
 
 echo "▸ 아이콘"
-swiftc -o build/make_icon Sources/make_icon.swift -framework Cocoa
+swiftc -o build/make_icon IconTool/main.swift IconTool/IeumDraw.swift -framework Cocoa
 build/make_icon build/icon.png
 for s in 16 32 128 256 512; do
   sips -z $s $s build/icon.png --out build/AppIcon.iconset/icon_${s}x${s}.png >/dev/null

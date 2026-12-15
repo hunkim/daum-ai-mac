@@ -2,6 +2,7 @@
 import Cocoa
 import WebKit
 import Carbon.HIToolbox
+import QuartzCore
 
 let homeURL = URL(string: "https://ai.daum.net/moai")!
 let internalDomains = ["daum.net", "kakao.com", "daumcdn.net", "kakaocdn.net", "kakao.co.kr"]
@@ -26,6 +27,8 @@ final class DungPanel: NSPanel {
 
 final class TrackView: NSView {
     var onExit: (() -> Void)?
+    var onEnter: (() -> Void)?
+    override func mouseEntered(with e: NSEvent) { onEnter?() }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -35,15 +38,34 @@ final class TrackView: NSView {
 }
 
 final class DungView: NSView {
-    var t: CGFloat = 0
-    var lookLeft = true
+    // 캐릭터 그림·애니메이션은 web/ieum.html(SVG) — 앱 번들 Resources/ieum.html 로 들어감
+    var lookLeft = true { didSet { js("setFacing(\(lookLeft))") } }
+    var happy = false { didSet { if happy != oldValue { js("setHappy(\(happy))") } } }
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     var onMoved: (() -> Void)?
+    private let web: WKWebView
     private var downMouse = NSPoint.zero
     private var downOrigin = NSPoint.zero
     private var dragged = false
 
+    override init(frame: NSRect) {
+        web = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: WKWebViewConfiguration())
+        super.init(frame: frame)
+        web.autoresizingMask = [.width, .height]
+        web.setValue(false, forKey: "drawsBackground")
+        if #available(macOS 12.0, *) { web.underPageBackgroundColor = .clear }
+        addSubview(web)
+        if let url = Bundle.main.url(forResource: "ieum", withExtension: "html") {
+            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func js(_ code: String) { web.evaluateJavaScript(code, completionHandler: nil) }
+
+    // 마우스는 웹뷰가 아니라 이 뷰가 받음
+    override func hitTest(_ p: NSPoint) -> NSView? { frame.contains(p) ? self : nil }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -63,49 +85,6 @@ final class DungView: NSView {
         window?.setFrameOrigin(NSPoint(x: downOrigin.x + dx, y: downOrigin.y + dy))
     }
     override func mouseUp(with e: NSEvent) { if dragged { onMoved?() } else { onClick?() } }
-
-    override func draw(_ dirty: NSRect) {
-        let b = bounds
-        let bob = sin(t) * 4
-        // 그림자
-        let sw = (b.width - 34) * (1 - bob / 22)
-        NSColor.black.withAlphaComponent(0.16).setFill()
-        NSBezierPath(ovalIn: NSRect(x: b.midX - sw / 2, y: 3, width: sw, height: 8)).fill()
-        // 몸통
-        let body = NSRect(x: 10, y: 14 + bob, width: b.width - 20, height: b.height - 26)
-        let path = NSBezierPath(roundedRect: body, xRadius: body.width * 0.46, yRadius: body.height * 0.46)
-        NSGradient(colors: [NSColor(srgbRed: 0.36, green: 0.58, blue: 1.00, alpha: 1),
-                            NSColor(srgbRed: 0.66, green: 0.48, blue: 1.00, alpha: 1),
-                            NSColor(srgbRed: 1.00, green: 0.66, blue: 0.42, alpha: 1)])!.draw(in: path, angle: -60)
-        // 하이라이트
-        NSColor.white.withAlphaComponent(0.35).setFill()
-        NSBezierPath(ovalIn: NSRect(x: body.minX + 12, y: body.maxY - 20, width: 18, height: 10)).fill()
-        // 눈 (가끔 깜빡임)
-        let blink = (Int(t * 10) % 46) < 2
-        let cx = body.midX, cy = body.midY + 3
-        let look: CGFloat = lookLeft ? -2 : 2
-        for dx in [-11.0, 11.0] as [CGFloat] {
-            if blink {
-                NSColor(white: 0.15, alpha: 1).setFill()
-                NSBezierPath(roundedRect: NSRect(x: cx + dx - 6, y: cy - 1, width: 12, height: 2.5), xRadius: 1.2, yRadius: 1.2).fill()
-            } else {
-                NSColor.white.setFill()
-                NSBezierPath(ovalIn: NSRect(x: cx + dx - 6.5, y: cy - 7, width: 13, height: 15)).fill()
-                NSColor(white: 0.13, alpha: 1).setFill()
-                NSBezierPath(ovalIn: NSRect(x: cx + dx - 3.5 + look, y: cy - 4, width: 7, height: 8)).fill()
-            }
-        }
-        // 볼
-        NSColor(srgbRed: 1, green: 0.45, blue: 0.55, alpha: 0.45).setFill()
-        NSBezierPath(ovalIn: NSRect(x: cx - 24, y: cy - 13, width: 9, height: 5)).fill()
-        NSBezierPath(ovalIn: NSRect(x: cx + 15, y: cy - 13, width: 9, height: 5)).fill()
-        // 입
-        let m = NSBezierPath()
-        m.move(to: NSPoint(x: cx - 4, y: cy - 12))
-        m.curve(to: NSPoint(x: cx + 4, y: cy - 12), controlPoint1: NSPoint(x: cx - 2, y: cy - 16), controlPoint2: NSPoint(x: cx + 2, y: cy - 16))
-        m.lineWidth = 2; m.lineCapStyle = .round
-        NSColor(white: 0.15, alpha: 1).setStroke(); m.stroke()
-    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate {
@@ -119,9 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var dung: DungView!
     var bubble: NSVisualEffectView!
     var dungField: NSTextField!
-    var dungTimer: Timer?
     var dungOnLeft = false
     var dungExpanded = false
+    var pendingCollapse: DispatchWorkItem?
     var dungMenuItem: NSMenuItem?
     let dungW: CGFloat = 380, dungH: CGFloat = 96, dungM: CGFloat = 88
 
@@ -251,10 +230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
         let root = TrackView(frame: NSRect(x: 0, y: 0, width: W, height: H))
-        root.onExit = { [weak self] in
-            guard let self = self else { return }
-            if self.dungField.stringValue.isEmpty { self.collapseDung() }
-        }
+        root.onExit = { [weak self] in self?.scheduleCollapse() }
+        root.onEnter = { [weak self] in self?.pendingCollapse?.cancel() }
         p.contentView = root
 
         bubble = NSVisualEffectView(frame: NSRect(x: 4, y: (H - 46) / 2, width: W - M - 8, height: 46))
@@ -296,14 +273,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func showDung() {
         dungPanel.orderFrontRegardless()
-        dungTimer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            guard let dung = self?.dung else { return }
-            dung.t += 0.09
-            dung.needsDisplay = true
-        }
-        RunLoop.main.add(t, forMode: .common)
-        dungTimer = t
         dungMenuItem?.state = .on
         UserDefaults.standard.set(true, forKey: "dungVisible")
     }
@@ -311,7 +280,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func hideDung() {
         collapseDung()
         dungPanel.orderOut(nil)
-        dungTimer?.invalidate(); dungTimer = nil
         dungMenuItem?.state = .off
         UserDefaults.standard.set(false, forKey: "dungVisible")
     }
@@ -337,27 +305,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func expandDung() {
+        pendingCollapse?.cancel()
         guard !dungExpanded else { return }
         dungExpanded = true
         let screen = dungPanel.screen ?? NSScreen.main
         let mascotX = dungPanel.frame.minX + dung.frame.minX
         if let vf = screen?.visibleFrame { layoutDung(left: mascotX - (dungW - dungM) < vf.minX) }
+        dung.happy = true
+        // 둥둥이 쪽에서 미끄러져 나오기
+        let home = dungOnLeft ? dungM + 4 : 4
+        bubble.frame.origin.x = home + (dungOnLeft ? -14 : 14)
+        bubble.alphaValue = 0
         bubble.isHidden = false
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.18; bubble.animator().alphaValue = 1 }
         dungPanel.makeKey()
         dungPanel.makeFirstResponder(dungField)
+        if let ed = dungField.currentEditor() { ed.selectedRange = NSRange(location: dungField.stringValue.utf16.count, length: 0) }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            bubble.animator().alphaValue = 1
+            bubble.animator().setFrameOrigin(NSPoint(x: home, y: bubble.frame.origin.y))
+        }
     }
 
-    func collapseDung() {
+    func scheduleCollapse() {
+        pendingCollapse?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.collapseDung() }
+        pendingCollapse = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: w)   // 경계에서 깜빡임 방지
+    }
+
+    /// 마우스가 떠나면 닫힘. 쓰던 글은 남겨 두고(clear: false), 전송·esc 때만 지움.
+    func collapseDung(clear: Bool = false) {
+        pendingCollapse?.cancel()
         guard dungExpanded else { return }
         dungExpanded = false
-        dungField.stringValue = ""
+        dung.happy = false
+        if clear { dungField.stringValue = "" }
         dungPanel.makeFirstResponder(nil)
         if dungPanel.isKeyWindow && !NSApp.isActive {   // 키보드 포커스를 원래 앱으로 돌려줌
             dungPanel.orderOut(nil); dungPanel.orderFrontRegardless()
         }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; bubble.animator().alphaValue = 0 },
-                                             completionHandler: { [weak self] in
+        let home = dungOnLeft ? dungM + 4 : 4
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            bubble.animator().alphaValue = 0
+            bubble.animator().setFrameOrigin(NSPoint(x: home + (dungOnLeft ? -10 : 10), y: bubble.frame.origin.y))
+        }, completionHandler: { [weak self] in
             guard let self = self, !self.dungExpanded else { return }
             self.bubble.isHidden = true
         })
@@ -365,14 +360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func dungSubmit(_ s: Any?) {
         let q = dungField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        collapseDung()
+        collapseDung(clear: true)
         guard !q.isEmpty else { return }
         load(askURL(q))
         showWindow()
     }
 
     func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
-        if c === dungField && sel == #selector(NSResponder.cancelOperation(_:)) { collapseDung(); return true }
+        if c === dungField && sel == #selector(NSResponder.cancelOperation(_:)) { collapseDung(clear: true); return true }
         return false
     }
 
