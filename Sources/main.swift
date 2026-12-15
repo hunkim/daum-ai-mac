@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var pendingCollapse: DispatchWorkItem?
     var dungMenuItem: NSMenuItem?
     var loginMenuItem: NSMenuItem?
-    let dungW: CGFloat = 354, dungH: CGFloat = 68, dungM: CGFloat = 62   // 둥둥이 62pt (기존 88pt 에서 30% 축소)
+    let dungW: CGFloat = 344, dungH: CGFloat = 58, dungM: CGFloat = 52   // 둥둥이 52pt (처음 88pt)
 
     // MARK: lifecycle
     func applicationWillFinishLaunching(_ n: Notification) {
