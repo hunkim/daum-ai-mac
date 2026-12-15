@@ -50,8 +50,8 @@ macOS 12 이상, Apple Silicon / Intel.
 | `APPLE_APP_PASSWORD` | appleid.apple.com에서 만든 앱 암호 |
 | `APPLE_TEAM_ID` | 10자리 Team ID |
 
-## 소개 페이지 (Vercel)
-`web/` 폴더가 정적 소개 페이지입니다. 저장소 루트의 `vercel.json`이 `web/`을 그대로 배포하도록 설정되어 있어, Vercel에서 이 저장소를 Import만 하면 됩니다(빌드 명령 없음).
+## 소개 페이지 (GitHub Pages)
+https://hunkim.github.io/daum-ai-mac/ — `web/` 폴더가 정적 소개 페이지입니다. `web/`이 바뀌어 main에 푸시되면 `.github/workflows/pages.yml`이 GitHub Pages로 배포합니다(빌드 없음).
 
 ## 직접 빌드
     ./build.sh            # build/Daum AI.app 생성 후 실행
