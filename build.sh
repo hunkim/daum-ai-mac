@@ -17,7 +17,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.iconset
 echo "▸ 컴파일 (v$VERSION)"
 # 유니버설(Apple Silicon + Intel), 최소 macOS 12 — -target 이 없으면 빌드한 Mac의 OS가 최소 버전이 됨
 for arch in arm64 x86_64; do
-  swiftc -O -target "$arch-apple-macos12.0" -o "build/DaumAI-$arch" Sources/main.swift Sources/Updater.swift \
+  swiftc -O -target "$arch-apple-macos12.0" -o "build/DaumAI-$arch" Sources/main.swift Sources/Updater.swift Sources/CrashReporter.swift \
     -framework Cocoa -framework WebKit -framework Carbon
 done
 lipo -create build/DaumAI-arm64 build/DaumAI-x86_64 -output "$APP/Contents/MacOS/DaumAI"

@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         registerHotKey()
         setupDung()
         Updater.shared.start()
+        CrashReporter.start()
         showWindow()
     }
 
