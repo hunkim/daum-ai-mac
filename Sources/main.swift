@@ -18,12 +18,112 @@ func askURL(_ q: String) -> URL {
     return c.url!
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+
+// MARK: - 이음둥둥이 (떠다니는 캐릭터)
+final class DungPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class TrackView: NSView {
+    var onExit: (() -> Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseExited(with e: NSEvent) { onExit?() }
+}
+
+final class DungView: NSView {
+    var t: CGFloat = 0
+    var lookLeft = true
+    var onHover: (() -> Void)?
+    var onClick: (() -> Void)?
+    var onMoved: (() -> Void)?
+    private var downMouse = NSPoint.zero
+    private var downOrigin = NSPoint.zero
+    private var dragged = false
+
+    override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with e: NSEvent) { onHover?() }
+    override func mouseDown(with e: NSEvent) {
+        downMouse = NSEvent.mouseLocation
+        downOrigin = window?.frame.origin ?? .zero
+        dragged = false
+    }
+    override func mouseDragged(with e: NSEvent) {
+        let p = NSEvent.mouseLocation
+        let dx = p.x - downMouse.x, dy = p.y - downMouse.y
+        if abs(dx) + abs(dy) > 3 { dragged = true }
+        window?.setFrameOrigin(NSPoint(x: downOrigin.x + dx, y: downOrigin.y + dy))
+    }
+    override func mouseUp(with e: NSEvent) { if dragged { onMoved?() } else { onClick?() } }
+
+    override func draw(_ dirty: NSRect) {
+        let b = bounds
+        let bob = sin(t) * 4
+        // 그림자
+        let sw = (b.width - 34) * (1 - bob / 22)
+        NSColor.black.withAlphaComponent(0.16).setFill()
+        NSBezierPath(ovalIn: NSRect(x: b.midX - sw / 2, y: 3, width: sw, height: 8)).fill()
+        // 몸통
+        let body = NSRect(x: 10, y: 14 + bob, width: b.width - 20, height: b.height - 26)
+        let path = NSBezierPath(roundedRect: body, xRadius: body.width * 0.46, yRadius: body.height * 0.46)
+        NSGradient(colors: [NSColor(srgbRed: 0.36, green: 0.58, blue: 1.00, alpha: 1),
+                            NSColor(srgbRed: 0.66, green: 0.48, blue: 1.00, alpha: 1),
+                            NSColor(srgbRed: 1.00, green: 0.66, blue: 0.42, alpha: 1)])!.draw(in: path, angle: -60)
+        // 하이라이트
+        NSColor.white.withAlphaComponent(0.35).setFill()
+        NSBezierPath(ovalIn: NSRect(x: body.minX + 12, y: body.maxY - 20, width: 18, height: 10)).fill()
+        // 눈 (가끔 깜빡임)
+        let blink = (Int(t * 10) % 46) < 2
+        let cx = body.midX, cy = body.midY + 3
+        let look: CGFloat = lookLeft ? -2 : 2
+        for dx in [-11.0, 11.0] as [CGFloat] {
+            if blink {
+                NSColor(white: 0.15, alpha: 1).setFill()
+                NSBezierPath(roundedRect: NSRect(x: cx + dx - 6, y: cy - 1, width: 12, height: 2.5), xRadius: 1.2, yRadius: 1.2).fill()
+            } else {
+                NSColor.white.setFill()
+                NSBezierPath(ovalIn: NSRect(x: cx + dx - 6.5, y: cy - 7, width: 13, height: 15)).fill()
+                NSColor(white: 0.13, alpha: 1).setFill()
+                NSBezierPath(ovalIn: NSRect(x: cx + dx - 3.5 + look, y: cy - 4, width: 7, height: 8)).fill()
+            }
+        }
+        // 볼
+        NSColor(srgbRed: 1, green: 0.45, blue: 0.55, alpha: 0.45).setFill()
+        NSBezierPath(ovalIn: NSRect(x: cx - 24, y: cy - 13, width: 9, height: 5)).fill()
+        NSBezierPath(ovalIn: NSRect(x: cx + 15, y: cy - 13, width: 9, height: 5)).fill()
+        // 입
+        let m = NSBezierPath()
+        m.move(to: NSPoint(x: cx - 4, y: cy - 12))
+        m.curve(to: NSPoint(x: cx + 4, y: cy - 12), controlPoint1: NSPoint(x: cx - 2, y: cy - 16), controlPoint2: NSPoint(x: cx + 2, y: cy - 16))
+        m.lineWidth = 2; m.lineCapStyle = .round
+        NSColor(white: 0.15, alpha: 1).setStroke(); m.stroke()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     var hotKeyRef: EventHotKeyRef?
     var titleObs: NSKeyValueObservation?
     var pendingURL: URL?
+    // 둥둥이
+    var dungPanel: DungPanel!
+    var dung: DungView!
+    var bubble: NSVisualEffectView!
+    var dungField: NSTextField!
+    var dungTimer: Timer?
+    var dungOnLeft = false
+    var dungExpanded = false
+    var dungMenuItem: NSMenuItem?
+    let dungW: CGFloat = 380, dungH: CGFloat = 96, dungM: CGFloat = 88
 
     // MARK: lifecycle
     func applicationWillFinishLaunching(_ n: Notification) {
@@ -64,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         load(pendingURL ?? homeURL)
         pendingURL = nil
         registerHotKey()
+        setupDung()
         showWindow()
     }
 
@@ -133,6 +234,145 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             let q = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if resp == .alertFirstButtonReturn, !q.isEmpty { self?.load(askURL(q)) }
         }
+    }
+
+    // MARK: 둥둥이
+    func setupDung() {
+        let W = dungW, H = dungH, M = dungM
+        let p = DungPanel(contentRect: NSRect(x: 0, y: 0, width: W, height: H),
+                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.level = .floating
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+
+        let root = TrackView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        root.onExit = { [weak self] in
+            guard let self = self else { return }
+            if self.dungField.stringValue.isEmpty { self.collapseDung() }
+        }
+        p.contentView = root
+
+        bubble = NSVisualEffectView(frame: NSRect(x: 4, y: (H - 46) / 2, width: W - M - 8, height: 46))
+        bubble.material = .popover
+        bubble.blendingMode = .behindWindow
+        bubble.state = .active
+        bubble.wantsLayer = true
+        bubble.layer?.cornerRadius = 23
+        bubble.layer?.masksToBounds = true
+        bubble.isHidden = true
+        bubble.alphaValue = 0
+        dungField = NSTextField(frame: NSRect(x: 18, y: 12, width: bubble.frame.width - 36, height: 22))
+        dungField.isBordered = false
+        dungField.drawsBackground = false
+        dungField.focusRingType = .none
+        dungField.font = .systemFont(ofSize: 15)
+        dungField.placeholderString = "이음에게 물어보세요 ↵"
+        dungField.target = self
+        dungField.action = #selector(dungSubmit(_:))
+        dungField.delegate = self
+        bubble.addSubview(dungField)
+        root.addSubview(bubble)
+
+        dung = DungView(frame: NSRect(x: W - M, y: (H - M) / 2, width: M, height: M))
+        dung.onHover = { [weak self] in self?.expandDung() }
+        dung.onClick = { [weak self] in self?.showWindow() }
+        dung.onMoved = { [weak self] in self?.saveDungPosition() }
+        root.addSubview(dung)
+        dungPanel = p
+
+        let d = UserDefaults.standard
+        if d.object(forKey: "dungX") != nil {
+            p.setFrameOrigin(NSPoint(x: d.double(forKey: "dungX"), y: d.double(forKey: "dungY")))
+        } else if let vf = NSScreen.main?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: vf.maxX - W - 16, y: vf.minY + 40))
+        }
+        if d.object(forKey: "dungVisible") == nil || d.bool(forKey: "dungVisible") { showDung() }
+    }
+
+    func showDung() {
+        dungPanel.orderFrontRegardless()
+        dungTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let dung = self?.dung else { return }
+            dung.t += 0.09
+            dung.needsDisplay = true
+        }
+        RunLoop.main.add(t, forMode: .common)
+        dungTimer = t
+        dungMenuItem?.state = .on
+        UserDefaults.standard.set(true, forKey: "dungVisible")
+    }
+
+    func hideDung() {
+        collapseDung()
+        dungPanel.orderOut(nil)
+        dungTimer?.invalidate(); dungTimer = nil
+        dungMenuItem?.state = .off
+        UserDefaults.standard.set(false, forKey: "dungVisible")
+    }
+
+    @objc func toggleDung(_ s: Any?) { dungPanel.isVisible ? hideDung() : showDung() }
+
+    func saveDungPosition() {
+        let mascotX = dungPanel.frame.minX + dung.frame.minX
+        let o = NSPoint(x: mascotX - (dungW - dungM), y: dungPanel.frame.minY) // 기본(오른쪽) 배치 기준으로 저장
+        UserDefaults.standard.set(Double(o.x), forKey: "dungX")
+        UserDefaults.standard.set(Double(o.y), forKey: "dungY")
+    }
+
+    func layoutDung(left: Bool) {
+        guard left != dungOnLeft else { return }
+        let mascotX = dungPanel.frame.minX + dung.frame.minX
+        let newDungX: CGFloat = left ? 0 : dungW - dungM
+        dung.frame.origin.x = newDungX
+        bubble.frame.origin.x = left ? dungM + 4 : 4
+        dungPanel.setFrameOrigin(NSPoint(x: mascotX - newDungX, y: dungPanel.frame.minY))
+        dung.lookLeft = !left
+        dungOnLeft = left
+    }
+
+    func expandDung() {
+        guard !dungExpanded else { return }
+        dungExpanded = true
+        let screen = dungPanel.screen ?? NSScreen.main
+        let mascotX = dungPanel.frame.minX + dung.frame.minX
+        if let vf = screen?.visibleFrame { layoutDung(left: mascotX - (dungW - dungM) < vf.minX) }
+        bubble.isHidden = false
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.18; bubble.animator().alphaValue = 1 }
+        dungPanel.makeKey()
+        dungPanel.makeFirstResponder(dungField)
+    }
+
+    func collapseDung() {
+        guard dungExpanded else { return }
+        dungExpanded = false
+        dungField.stringValue = ""
+        dungPanel.makeFirstResponder(nil)
+        if dungPanel.isKeyWindow && !NSApp.isActive {   // 키보드 포커스를 원래 앱으로 돌려줌
+            dungPanel.orderOut(nil); dungPanel.orderFrontRegardless()
+        }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; bubble.animator().alphaValue = 0 },
+                                             completionHandler: { [weak self] in
+            guard let self = self, !self.dungExpanded else { return }
+            self.bubble.isHidden = true
+        })
+    }
+
+    @objc func dungSubmit(_ s: Any?) {
+        let q = dungField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        collapseDung()
+        guard !q.isEmpty else { return }
+        load(askURL(q))
+        showWindow()
+    }
+
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if c === dungField && sel == #selector(NSResponder.cancelOperation(_:)) { collapseDung(); return true }
+        return false
     }
 
     // MARK: global hotkey  ⌥⇧Space  (Carbon — 손쉬운 사용 권한 불필요)
@@ -291,7 +531,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             item("실제 크기", #selector(zoomReset(_:)), "0"),
             .separator(),
             item("전체 화면", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], mine: false),
+            .separator(),
+            item("이음둥둥이 보이기", #selector(toggleDung(_:)), "d", [.command, .shift]),
         ])
+        dungMenuItem = main.items.last?.submenu?.items.last
         let winItems = [
             item("최소화", #selector(NSWindow.performMiniaturize(_:)), "m", mine: false),
             item("닫기", #selector(NSWindow.performClose(_:)), "w", mine: false),

@@ -1,7 +1,8 @@
 name: Build DMG
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['Sources/**', 'Info.plist', 'build.sh', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +16,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
-          name: Daum AI for Mac
+          tag_name: v1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Daum AI for Mac v1.0.${{ github.run_number }}
+          make_latest: true
           files: build/Daum-AI.dmg
