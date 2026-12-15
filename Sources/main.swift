@@ -26,6 +26,33 @@ func askURL(_ q: String) -> URL {
 // MARK: - 이음둥둥이 (떠다니는 캐릭터)
 final class DungPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    // 앱이 활성화되지 않은 채로 키 입력을 받는 패널이라 ⌘V 같은 편집 단축키가 메뉴를 거치면
+    // 엉뚱하게 동작할 수 있다 — 여기서 입력창에 직접 처리한다. (키 코드로 판별: 한글 입력 상태에서도 동작)
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        if e.type == .keyDown, let tv = firstResponder as? NSTextView,
+           e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            switch Int(e.keyCode) {
+            case kVK_ANSI_V:
+                // 붙여넣은 글은 한 줄로 펴서 보여 주고 커서를 끝에 둔다 — 바로 보내지 않으므로
+                // 이어서 쓰거나 ↵ 로 질문할 수 있다
+                if let s = NSPasteboard.general.string(forType: .string) {
+                    let flat = s.components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    tv.insertText(flat, replacementRange: tv.selectedRange())
+                    tv.scrollRangeToVisible(tv.selectedRange())
+                }
+                return true
+            case kVK_ANSI_C: tv.copy(nil); return true
+            case kVK_ANSI_X: tv.cut(nil); return true
+            case kVK_ANSI_A: tv.selectAll(nil); return true
+            case kVK_ANSI_Z: tv.undoManager?.undo(); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: e)
+    }
 }
 
 final class TrackView: NSView {
