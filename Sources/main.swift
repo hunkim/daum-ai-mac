@@ -6,6 +6,8 @@ import QuartzCore
 
 let homeURL = URL(string: "https://ai.daum.net/moai")!
 let internalDomains = ["daum.net", "kakao.com", "daumcdn.net", "kakaocdn.net", "kakao.co.kr"]
+// 웹 페이지가 열 수 있는 외부 앱 스킴 — 그 밖의 스킴(file: 등)은 막음
+let externalSchemes: Set<String> = ["mailto", "tel", "sms", "kakaotalk", "kakaolink", "kakaoplus"]
 let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
 func isInternal(_ url: URL) -> Bool {
@@ -87,12 +89,13 @@ final class DungView: NSView {
     override func mouseUp(with e: NSEvent) { if dragged { onMoved?() } else { onClick?() } }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate, NSWindowDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     var hotKeyRef: EventHotKeyRef?
     var titleObs: NSKeyValueObservation?
     var pendingURL: URL?
+    var popups: [NSWindow] = []
     // 둥둥이
     var dungPanel: DungPanel!
     var dung: DungView!
@@ -116,7 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()          // 로그인 쿠키 유지
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // 웹 인스펙터는 개발할 때만:  defaults write com.hunkim.daumai developerExtras -bool true
+        if UserDefaults.standard.bool(forKey: "developerExtras") {
+            config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = safariUA
         webView.allowsBackForwardNavigationGestures = true
@@ -265,13 +271,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let d = UserDefaults.standard
         if d.object(forKey: "dungX") != nil {
             p.setFrameOrigin(NSPoint(x: d.double(forKey: "dungX"), y: d.double(forKey: "dungY")))
-        } else if let vf = NSScreen.main?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: vf.maxX - W - 16, y: vf.minY + 40))
         }
+        if d.object(forKey: "dungX") == nil || !dungOnScreen() { resetDungPosition() }
         if d.object(forKey: "dungVisible") == nil || d.bool(forKey: "dungVisible") { showDung() }
     }
 
+    /// 둥둥이(캐릭터 부분)가 지금 연결된 화면 어딘가에 보이는지 — 모니터를 뺀 뒤에는 저장된 위치가 화면 밖일 수 있음
+    func dungOnScreen() -> Bool {
+        let r = dung.convert(dung.bounds, to: nil).offsetBy(dx: dungPanel.frame.minX, dy: dungPanel.frame.minY)
+        return NSScreen.screens.contains { $0.visibleFrame.intersection(r).width >= r.width / 2
+                                           && $0.visibleFrame.intersection(r).height >= r.height / 2 }
+    }
+
+    func resetDungPosition() {
+        guard let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        layoutDung(left: false)
+        dungPanel.setFrameOrigin(NSPoint(x: vf.maxX - dungW - 16, y: vf.minY + 40))
+    }
+
     func showDung() {
+        if !dungOnScreen() { resetDungPosition() }
         dungPanel.orderFrontRegardless()
         dungMenuItem?.state = .on
         UserDefaults.standard.set(true, forKey: "dungVisible")
@@ -392,7 +411,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                     NSWorkspace.shared.open(url); decisionHandler(.cancel); return
                 }
             } else if scheme != "about" && scheme != "blob" && scheme != "data" {
-                NSWorkspace.shared.open(url); decisionHandler(.cancel); return   // mailto:, kakaotalk: 등
+                // mailto:, kakaotalk: 등 — 허용 목록의 스킴을, 사용자가 메인 프레임에서 직접 누른 링크일 때만 연다
+                if externalSchemes.contains(scheme), action.navigationType == .linkActivated,
+                   action.sourceFrame.isMainFrame {
+                    NSWorkspace.shared.open(url)
+                }
+                decisionHandler(.cancel); return
             }
         }
         if action.shouldPerformDownload { decisionHandler(.download); return }
@@ -437,10 +461,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // target=_blank / window.open
     func webView(_ wv: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url {
-            if isInternal(url) { wv.load(action.request) } else { NSWorkspace.shared.open(url) }
-        }
-        return nil
+        let url = action.request.url
+        if let url = url, url.host != nil, !isInternal(url) { NSWorkspace.shared.open(url); return nil }
+        // 일반 target=_blank 내부 링크는 지금 보던 웹뷰에서 연다
+        let isPopup = windowFeatures.width != nil || windowFeatures.height != nil
+        if let url = url, url.host != nil, !isPopup { wv.load(action.request); return nil }
+        // window.open 팝업(로그인 등)·about:blank 는 별도 창 — 전달받은 config 로 만들어야 opener 연결이 유지되고
+        // 메인 대화 화면이 덮이지 않는다
+        let size = NSSize(width: CGFloat(windowFeatures.width?.doubleValue ?? 520),
+                          height: CGFloat(windowFeatures.height?.doubleValue ?? 680))
+        let pv = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
+        pv.customUserAgent = safariUA
+        pv.navigationDelegate = self
+        pv.uiDelegate = self
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = "Daum AI"
+        w.isReleasedWhenClosed = false
+        w.contentView = pv
+        w.delegate = self
+        w.center()
+        popups.append(w)
+        w.makeKeyAndOrderFront(nil)
+        return pv
+    }
+
+    // window.close()
+    func webViewDidClose(_ wv: WKWebView) {
+        if let w = wv.window, w !== window { w.close() }
+    }
+    func windowWillClose(_ n: Notification) {
+        guard let w = n.object as? NSWindow else { return }
+        popups.removeAll { $0 === w }
     }
 
     func webView(_ wv: WKWebView, didFail nav: WKNavigation!, withError e: Error) { }
@@ -460,8 +512,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func webView(_ wv: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        // 음성 입력을 쓰는 ai.daum.net 의 마이크 요청만 바로 허용 — 카메라와 다른 호스트는 사용자에게 묻는다
         let host = origin.host.lowercased()
-        decisionHandler(internalDomains.contains { host == $0 || host.hasSuffix("." + $0) } ? .grant : .prompt)
+        decisionHandler(type == .microphone && host == (homeURL.host ?? "") ? .grant : .prompt)
     }
 
     // JS alert / confirm

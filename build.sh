@@ -15,8 +15,13 @@ rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.iconset
 
 echo "▸ 컴파일 (v$VERSION)"
-swiftc -O -o "$APP/Contents/MacOS/DaumAI" Sources/main.swift Sources/Updater.swift \
-  -framework Cocoa -framework WebKit -framework Carbon
+# 유니버설(Apple Silicon + Intel), 최소 macOS 12 — -target 이 없으면 빌드한 Mac의 OS가 최소 버전이 됨
+for arch in arm64 x86_64; do
+  swiftc -O -target "$arch-apple-macos12.0" -o "build/DaumAI-$arch" Sources/main.swift Sources/Updater.swift \
+    -framework Cocoa -framework WebKit -framework Carbon
+done
+lipo -create build/DaumAI-arm64 build/DaumAI-x86_64 -output "$APP/Contents/MacOS/DaumAI"
+rm -f build/DaumAI-arm64 build/DaumAI-x86_64
 cp Info.plist "$APP/Contents/Info.plist"
 cp web/ieum.html "$APP/Contents/Resources/ieum.html"   # 이음둥둥이 (SVG 애니메이션)
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
@@ -43,7 +48,7 @@ codesign --verify --deep --strict "$APP"
 if [ "${1:-}" = "--package" ]; then
   echo "▸ DMG"
   mkdir -p build/dmg && cp -R "$APP" build/dmg/ && ln -s /Applications build/dmg/Applications
-  hdiutil create -volname "Daum AI" -srcfolder build/dmg -ov -format UDZO "build/Daum-AI.dmg" >/dev/null
+  hdiutil create -volname "Daum AI $VERSION" -srcfolder build/dmg -ov -format UDZO "build/Daum-AI.dmg" >/dev/null
   rm -rf build/dmg
   if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --force --timestamp --sign "$SIGN_IDENTITY" build/Daum-AI.dmg

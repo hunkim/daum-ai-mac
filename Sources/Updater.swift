@@ -39,6 +39,7 @@ final class Updater: NSObject {
     }
 
     func start() {
+        reportLastFailure()
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.check(userInitiated: false) }
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             self?.check(userInitiated: false)
@@ -47,12 +48,31 @@ final class Updater: NSObject {
 
     @objc func checkNow(_ s: Any?) { check(userInitiated: true) }
 
+    /// 설치 스크립트가 실패하면 사유를 남기고 기존 앱을 다시 띄움 — 다시 뜬 앱이 그 사유를 알림.
+    /// 실패한 버전은 스크립트가 skipVersion 에 넣어 두어 자동 확인이 같은 알림을 되풀이하지 않음.
+    private func reportLastFailure() {
+        let d = UserDefaults.standard
+        guard let reason = d.string(forKey: "updateFailure") else { return }
+        d.removeObject(forKey: "updateFailure")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let a = NSAlert()
+            a.messageText = "업데이트를 설치하지 못했습니다"
+            a.informativeText = "사유: \(reason)\n지금 버전(\(self.currentVersion))을 그대로 사용합니다. "
+                + "새 버전은 다운로드 페이지에서 직접 받을 수 있습니다.\n로그: ~/Library/Logs/DaumAI-update.log"
+            a.addButton(withTitle: "다운로드 페이지 열기")
+            a.addButton(withTitle: "닫기")
+            NSApp.activate(ignoringOtherApps: true)
+            if a.runModal() == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(URL(string: "https://github.com/\(updateRepo)/releases/latest")!)
+            }
+        }
+    }
+
     func check(userInitiated: Bool) {
         guard !busy else { return }
         let d = UserDefaults.standard
         if !userInitiated, let last = d.object(forKey: "lastUpdateCheck") as? Date,
            Date().timeIntervalSince(last) < 20 * 3600 { return }
-        d.set(Date(), forKey: "lastUpdateCheck")
 
         var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(updateRepo)/releases/latest")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -63,6 +83,7 @@ final class Updater: NSObject {
                     if userInitiated { self.info("업데이트를 확인하지 못했습니다", err?.localizedDescription ?? "잠시 뒤 다시 시도해 주세요.") }
                     return
                 }
+                d.set(Date(), forKey: "lastUpdateCheck")   // 확인에 성공했을 때만 기록 — 실패하면 다음 타이머에서 다시 시도
                 if isNewer(rel.tag_name, than: self.currentVersion) {
                     if !userInitiated && d.string(forKey: "skipVersion") == rel.tag_name { return }
                     self.offer(rel)
@@ -128,20 +149,24 @@ final class Updater: NSObject {
                     fail("받은 파일의 무결성 확인(SHA-256)에 실패했습니다."); return
                 }
             }
-            DispatchQueue.main.async { self.runInstaller(dmg: dmg, dest: dest) }
+            DispatchQueue.main.async { self.runInstaller(dmg: dmg, dest: dest, tag: rel.tag_name) }
         }.resume()
     }
 
-    private func runInstaller(dmg: URL, dest: URL) {
+    private func runInstaller(dmg: URL, dest: URL, tag: String) {
         let script = #"""
 #!/bin/bash
-PID="$1"; DMG="$2"; DEST="$3"
+PID="$1"; DMG="$2"; DEST="$3"; TAG="$4"; BID="$5"
 mkdir -p "$HOME/Library/Logs"
 exec >>"$HOME/Library/Logs/DaumAI-update.log" 2>&1
 echo "== $(date) update $DEST"
 for i in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
 MNT="$(mktemp -d /tmp/daumai.XXXXXX)"
-bail() { echo "FAIL: $1"; hdiutil detach "$MNT" -quiet 2>/dev/null; open "$DEST"; exit 1; }
+bail() {
+  echo "FAIL: $1"; hdiutil detach "$MNT" -quiet 2>/dev/null; rm -f "$DMG"
+  defaults write "$BID" updateFailure "$1"; defaults write "$BID" skipVersion "$TAG"
+  open "$DEST"; exit 1
+}
 hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$MNT" "$DMG" || bail "attach"
 SRC="$MNT/Daum AI.app"
 [ -d "$SRC" ] || bail "no app in dmg"
@@ -167,7 +192,8 @@ open "$DEST"
             try script.write(to: path, atomically: true, encoding: .utf8)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/bash")
-            p.arguments = [path.path, String(ProcessInfo.processInfo.processIdentifier), dmg.path, dest.path]
+            p.arguments = [path.path, String(ProcessInfo.processInfo.processIdentifier), dmg.path, dest.path,
+                           tag, Bundle.main.bundleIdentifier ?? "com.hunkim.daumai"]
             try p.run()
             NSApp.terminate(nil)
         } catch {

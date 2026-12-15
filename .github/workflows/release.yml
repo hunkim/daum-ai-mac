@@ -40,9 +40,23 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash build.sh --package
+        run: |
+          if [ "$HAS_CERT" = "true" ] && { [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; }; then
+            echo "::error::인증서는 있는데 공증 시크릿(APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID)이 없습니다"; exit 1
+          fi
+          bash build.sh --package
+
+      # 서명 시크릿이 없으면 ad-hoc 빌드 — 릴리스로 게시하지 않고 아티팩트로만 남김
+      # (게시하면 공증본 사용자의 자동 업데이트가 team mismatch 로 막히고, 다운로드 버튼이 경고 뜨는 DMG를 내려줌)
+      - name: Upload unsigned build (no release)
+        if: env.HAS_CERT != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daum-AI-unsigned-${{ env.VERSION }}
+          path: build/Daum-AI.dmg
 
       - name: Publish release
+        if: env.HAS_CERT == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}

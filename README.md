@@ -5,7 +5,7 @@
 ## 설치
 [Releases](https://github.com/hunkim/daum-ai-mac/releases/latest)에서 `Daum-AI.dmg`를 받아 열고, **Daum AI**를 Applications 폴더로 끌어다 놓습니다.
 
-Apple 개발자 서명이 없는 앱이라 처음 실행할 때 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 누르세요(한 번만).
+v1.0.4부터 Apple Developer ID로 서명·공증되어 있어 경고 없이 열립니다.
 
 macOS 12 이상, Apple Silicon / Intel.
 
