@@ -31,6 +31,22 @@ macOS 12 이상, Apple Silicon / Intel.
 - daum.net / kakao.com 밖의 링크는 기본 브라우저로
 - `daumai://ask?q=질문` URL 스킴 — Raycast·Alfred·단축어에서 호출
 
+## 자동 업데이트
+앱이 실행 후, 그리고 하루에 한 번 GitHub Releases의 최신 버전을 확인합니다. 새 버전이 있으면 알림을 띄우고, **지금 업데이트**를 누르면 DMG를 받아 SHA-256과 코드 서명을 확인한 뒤 앱을 교체하고 다시 실행합니다. 메뉴 **Daum AI → 업데이트 확인…**으로 직접 확인할 수도 있습니다. 로그: `~/Library/Logs/DaumAI-update.log`
+
+앱이 Applications 폴더(쓰기 가능한 위치)에 있어야 자동으로 교체됩니다. Developer ID로 서명된 버전부터는 같은 Team ID로 서명된 업데이트만 설치합니다.
+
+## 서명·공증 (Developer ID)
+저장소 **Settings → Secrets and variables → Actions**에 아래 값을 넣으면 다음 빌드부터 서명·공증된 DMG가 나옵니다. 없으면 ad-hoc 서명으로 빌드됩니다.
+
+| Secret | 값 |
+|---|---|
+| `MACOS_CERT_P12` | "Developer ID Application" 인증서를 .p12로 내보낸 뒤 `base64 -i cert.p12 \| pbcopy` |
+| `MACOS_CERT_PASSWORD` | .p12 내보낼 때 정한 암호 |
+| `APPLE_ID` | 공증에 쓸 Apple ID 이메일 |
+| `APPLE_APP_PASSWORD` | appleid.apple.com에서 만든 앱 암호 |
+| `APPLE_TEAM_ID` | 10자리 Team ID |
+
 ## 소개 페이지 (Vercel)
 `web/` 폴더가 정적 소개 페이지입니다. 저장소 루트의 `vercel.json`이 `web/`을 그대로 배포하도록 설정되어 있어, Vercel에서 이 저장소를 Import만 하면 됩니다(빌드 명령 없음).
 
