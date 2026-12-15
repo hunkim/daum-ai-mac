@@ -3,6 +3,7 @@ import Cocoa
 import WebKit
 import Carbon.HIToolbox
 import QuartzCore
+import ServiceManagement
 
 let homeURL = URL(string: "https://ai.daum.net/moai")!
 let internalDomains = ["daum.net", "kakao.com", "daumcdn.net", "kakaocdn.net", "kakao.co.kr"]
@@ -105,7 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var dungExpanded = false
     var pendingCollapse: DispatchWorkItem?
     var dungMenuItem: NSMenuItem?
-    let dungW: CGFloat = 380, dungH: CGFloat = 96, dungM: CGFloat = 88
+    var loginMenuItem: NSMenuItem?
+    let dungW: CGFloat = 354, dungH: CGFloat = 68, dungM: CGFloat = 62   // 둥둥이 62pt (기존 88pt 에서 30% 축소)
 
     // MARK: lifecycle
     func applicationWillFinishLaunching(_ n: Notification) {
@@ -152,7 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         setupDung()
         Updater.shared.start()
         CrashReporter.start()
-        showWindow()
+        setupLoginItem()
+        // 로그인할 때 자동으로 뜬 경우에는 창을 띄우지 않고 이음둥둥이만 — 창은 둥둥이 클릭이나 ⌥⇧Space 로
+        let ev = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = ev?.eventID == kAEOpenApplication
+            && ev?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !atLogin { showWindow() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
@@ -168,6 +175,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let q = u.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
         let target = q.isEmpty ? homeURL : askURL(q)
         if webView == nil { pendingURL = target } else { load(target); showWindow() }
+    }
+
+    // MARK: 로그인 시 자동 실행 (macOS 13+, 기본 켜짐)
+    var canBeLoginItem: Bool {
+        let p = Bundle.main.bundlePath   // 임시 위치(DMG·translocation)에서 등록하면 사라질 경로가 등록됨
+        return !p.contains("AppTranslocation") && !p.hasPrefix("/Volumes/")
+    }
+
+    func setupLoginItem() {
+        guard #available(macOS 13.0, *) else { loginMenuItem?.isHidden = true; return }
+        let d = UserDefaults.standard
+        if !d.bool(forKey: "loginItemInitialized"), canBeLoginItem {
+            d.set(true, forKey: "loginItemInitialized")   // 처음 한 번만 켬 — 이후에는 사용자가 끈 상태를 존중
+            try? SMAppService.mainApp.register()
+        }
+        loginMenuItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc func toggleLoginItem(_ s: Any?) {
+        guard #available(macOS 13.0, *) else { return }
+        let svc = SMAppService.mainApp
+        do {
+            if svc.status == .enabled { try svc.unregister() }
+            else if canBeLoginItem { try svc.register() }
+            else { throw NSError(domain: NSCocoaErrorDomain, code: 0, userInfo: [NSLocalizedDescriptionKey:
+                "Daum AI를 응용 프로그램(Applications) 폴더로 옮긴 뒤 다시 시도해 주세요."]) }
+            UserDefaults.standard.set(true, forKey: "loginItemInitialized")
+        } catch {
+            let a = NSAlert(); a.messageText = "로그인 시 자동 실행을 바꾸지 못했습니다"
+            a.informativeText = error.localizedDescription; a.runModal()
+        }
+        loginMenuItem?.state = svc.status == .enabled ? .on : .off
     }
 
     // MARK: actions
@@ -549,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             item("Daum AI 정보", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", mine: false),
             { let i = item("업데이트 확인…", #selector(Updater.checkNow(_:)), "", mine: false)
               i.target = Updater.shared; return i }(),
+            { let i = item("로그인 시 자동 실행", #selector(toggleLoginItem(_:)), ""); loginMenuItem = i; return i }(),
             .separator(),
             item("Daum AI 가리기", #selector(NSApplication.hide(_:)), "h", mine: false),
             item("기타 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], mine: false),
