@@ -103,6 +103,7 @@ final class DungView: NSView {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseEntered(with e: NSEvent) { onHover?() }
+    override func rightMouseDown(with e: NSEvent) {}
     override func mouseDown(with e: NSEvent) {
         downMouse = NSEvent.mouseLocation
         downOrigin = window?.frame.origin ?? .zero
@@ -115,6 +116,7 @@ final class DungView: NSView {
         window?.setFrameOrigin(NSPoint(x: downOrigin.x + dx, y: downOrigin.y + dy))
     }
     override func mouseUp(with e: NSEvent) { if dragged { onMoved?() } else { onClick?() } }
+    override func rightMouseUp(with e: NSEvent) { onClick?() }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate, NSWindowDelegate {
@@ -131,6 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var dungField: NSTextField!
     var dungOnLeft = false
     var dungExpanded = false
+    var dungSnooze: DispatchWorkItem?
+    var dungAutoHidden = false   // 전체 화면이라 잠시 숨긴 상태 (사용자가 끈 것과 구분)
     var pendingCollapse: DispatchWorkItem?
     var dungMenuItem: NSMenuItem?
     var loginMenuItem: NSMenuItem?
@@ -182,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         Updater.shared.start()
         CrashReporter.start()
         setupLoginItem()
-        // 로그인할 때 자동으로 뜬 경우에는 창을 띄우지 않고 이음둥둥이만 — 창은 둥둥이 클릭이나 ⌥⇧Space 로
+        // 로그인할 때 자동으로 뜬 경우에는 창을 띄우지 않고 이음둥둥이만 — 창은 둥둥이 메뉴나 ⌥⇧Space 로
         let ev = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = ev?.eventID == kAEOpenApplication
             && ev?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -330,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         dung = DungView(frame: NSRect(x: W - M, y: (H - M) / 2, width: M, height: M))
         dung.onHover = { [weak self] in self?.expandDung() }
-        dung.onClick = { [weak self] in self?.showWindow() }
+        dung.onClick = { [weak self] in self?.popUpDungMenu() }
         dung.onMoved = { [weak self] in self?.saveDungPosition() }
         root.addSubview(dung)
         dungPanel = p
@@ -341,6 +345,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         if d.object(forKey: "dungX") == nil || !dungOnScreen() { resetDungPosition() }
         if d.object(forKey: "dungVisible") == nil || d.bool(forKey: "dungVisible") { showDung() }
+        else if let until = d.object(forKey: "dungSnoozeUntil") as? Date { scheduleDungWake(at: until) }
+
+        // 유튜브·슬라이드쇼 등 전체 화면에서는 숨김 — 공간/앱이 바뀔 때만 검사 (폴링 없음)
+        for n in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(fullScreenMayHaveChanged), name: n, object: nil)
+        }
+        fullScreenMayHaveChanged()
     }
 
     /// 둥둥이(캐릭터 부분)가 지금 연결된 화면 어딘가에 보이는지 — 모니터를 뺀 뒤에는 저장된 위치가 화면 밖일 수 있음
@@ -356,7 +367,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         dungPanel.setFrameOrigin(NSPoint(x: vf.maxX - dungW - 16, y: vf.minY + 40))
     }
 
+    @objc func fullScreenMayHaveChanged() {
+        updateDungForFullScreen()
+        // 전환 애니메이션이 끝난 뒤 한 번 더 확인
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateDungForFullScreen), object: nil)
+        perform(#selector(updateDungForFullScreen), with: nil, afterDelay: 0.7)
+    }
+
+    @objc func updateDungForFullScreen() {
+        guard dungPanel.isVisible || dungAutoHidden else { return }   // 사용자가 꺼 둔 상태
+        let full = dungScreenIsFullScreen()
+        if full, dungPanel.isVisible {
+            collapseDung()
+            dungPanel.orderOut(nil)
+            dungAutoHidden = true
+        } else if !full, dungAutoHidden {
+            showDung()
+        }
+    }
+
+    /// 둥둥이가 있는 화면에 메뉴 막대가 없고, 화면을 꽉 채운 창이 있으면 전체 화면으로 본다.
+    /// 창 위치·레벨만 읽으므로 화면 기록 권한이 필요 없다.
+    func dungScreenIsFullScreen() -> Bool {
+        let r = dung.convert(dung.bounds, to: nil).offsetBy(dx: dungPanel.frame.minX, dy: dungPanel.frame.minY)
+        guard let primary = NSScreen.screens.first,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: r.midX, y: r.midY)) }),
+              let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return false }
+        var f = screen.frame
+        f.origin.y = primary.frame.maxY - f.maxY   // CG 좌표(왼쪽 위 원점)로 변환
+        var notch: CGFloat = 0
+        if #available(macOS 12.0, *) { notch = screen.safeAreaInsets.top }
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow)), maxLevel = Int(CGWindowLevelForKey(.floatingWindow))
+        var covered = false
+        for w in list {
+            guard let level = w[kCGWindowLayer as String] as? Int, level == menuLevel || (0...maxLevel).contains(level),
+                  let bd = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: bd),
+                  b.minX <= f.minX, b.maxX >= f.maxX else { continue }
+            if level == menuLevel {
+                if b.minY == f.minY { return false }
+            } else if b.minY <= f.minY + notch, b.maxY >= f.maxY {
+                covered = true
+            }
+        }
+        return covered
+    }
+
+    func popUpDungMenu() {
+        let m = NSMenu()
+        func add(_ title: String, _ action: Selector, hours: Int = 0) {
+            let i = m.addItem(withTitle: title, action: action, keyEquivalent: "")
+            i.target = self; i.tag = hours
+        }
+        add("이음 열기", #selector(openFromDung))
+        m.addItem(.separator())
+        add("1시간 스누즈", #selector(snoozeDung(_:)), hours: 1)
+        add("3시간 스누즈", #selector(snoozeDung(_:)), hours: 3)
+        add("1일 스누즈", #selector(snoozeDung(_:)), hours: 24)
+        m.addItem(.separator())
+        add("숨기기 (⌘⇧D로 다시 보기)", #selector(hideFromDung))
+        m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @objc func openFromDung() { showWindow() }
+    @objc func hideFromDung() { hideDung() }
+
+    @objc func snoozeDung(_ i: NSMenuItem) {
+        hideDung()
+        let until = Date().addingTimeInterval(Double(i.tag) * 3600)
+        UserDefaults.standard.set(until, forKey: "dungSnoozeUntil")   // 앱을 다시 켜도 이어짐
+        scheduleDungWake(at: until)
+    }
+
+    /// 실제 시각 기준이라 Mac이 잠들어 있던 시간도 포함된다. 이미 지난 시각이면 바로 나타난다.
+    func scheduleDungWake(at until: Date) {
+        let w = DispatchWorkItem { [weak self] in self?.showDung(); self?.updateDungForFullScreen() }
+        dungSnooze = w
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + until.timeIntervalSinceNow, execute: w)
+    }
+
+    func cancelDungSnooze() {
+        dungSnooze?.cancel(); dungSnooze = nil
+        UserDefaults.standard.removeObject(forKey: "dungSnoozeUntil")
+    }
+
     func showDung() {
+        cancelDungSnooze()
+        dungAutoHidden = false
         if !dungOnScreen() { resetDungPosition() }
         dungPanel.orderFrontRegardless()
         dungMenuItem?.state = .on
@@ -364,6 +460,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func hideDung() {
+        cancelDungSnooze()
+        dungAutoHidden = false
         collapseDung()
         dungPanel.orderOut(nil)
         dungMenuItem?.state = .off
