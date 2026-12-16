@@ -67,25 +67,44 @@ final class TrackView: NSView {
     override func mouseExited(with e: NSEvent) { onExit?() }
 }
 
+/// 마우스를 올렸을 때 둥둥이 오른쪽 위에 나오는 작은 X (클릭은 DungView가 처리)
+final class DungBadge: NSView {
+    override func draw(_ r: NSRect) {
+        NSColor(white: 0.2, alpha: 0.9).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
+        let b = bounds.insetBy(dx: 5, dy: 5), x = NSBezierPath()
+        x.move(to: NSPoint(x: b.minX, y: b.minY)); x.line(to: NSPoint(x: b.maxX, y: b.maxY))
+        x.move(to: NSPoint(x: b.minX, y: b.maxY)); x.line(to: NSPoint(x: b.maxX, y: b.minY))
+        x.lineWidth = 1.5; x.lineCapStyle = .round
+        NSColor.white.setStroke(); x.stroke()
+    }
+}
+
 final class DungView: NSView {
     // 캐릭터 그림·애니메이션은 web/ieum.html(SVG) — 앱 번들 Resources/ieum.html 로 들어감
     var lookLeft = true { didSet { js("setFacing(\(lookLeft))") } }
-    var happy = false { didSet { if happy != oldValue { js("setHappy(\(happy))") } } }
+    var happy = false { didSet { if happy != oldValue { js("setHappy(\(happy))"); badge.isHidden = !happy } } }
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
+    var onMenu: (() -> Void)?
     var onMoved: (() -> Void)?
     private let web: WKWebView
+    private let badge: DungBadge
+    private var downOnBadge = false
     private var downMouse = NSPoint.zero
     private var downOrigin = NSPoint.zero
     private var dragged = false
 
     override init(frame: NSRect) {
         web = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: WKWebViewConfiguration())
+        badge = DungBadge(frame: NSRect(x: frame.width - 16, y: frame.height - 16, width: 16, height: 16))
+        badge.isHidden = true
         super.init(frame: frame)
         web.autoresizingMask = [.width, .height]
         web.setValue(false, forKey: "drawsBackground")
         if #available(macOS 12.0, *) { web.underPageBackgroundColor = .clear }
         addSubview(web)
+        addSubview(badge)
         if let url = Bundle.main.url(forResource: "ieum", withExtension: "html") {
             web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
@@ -108,6 +127,10 @@ final class DungView: NSView {
         downMouse = NSEvent.mouseLocation
         downOrigin = window?.frame.origin ?? .zero
         dragged = false
+        downOnBadge = onBadge(e)
+    }
+    private func onBadge(_ e: NSEvent) -> Bool {
+        !badge.isHidden && badge.frame.insetBy(dx: -2, dy: -2).contains(convert(e.locationInWindow, from: nil))
     }
     override func mouseDragged(with e: NSEvent) {
         let p = NSEvent.mouseLocation
@@ -115,8 +138,13 @@ final class DungView: NSView {
         if abs(dx) + abs(dy) > 3 { dragged = true }
         window?.setFrameOrigin(NSPoint(x: downOrigin.x + dx, y: downOrigin.y + dy))
     }
-    override func mouseUp(with e: NSEvent) { if dragged { onMoved?() } else { onClick?() } }
-    override func rightMouseUp(with e: NSEvent) { onClick?() }
+    override func mouseUp(with e: NSEvent) {
+        if dragged { onMoved?() }
+        else if downOnBadge { if onBadge(e) { onMenu?() } }
+        else if e.modifierFlags.contains(.control) { onMenu?() }   // ⌃클릭 = 오른쪽 클릭
+        else { onClick?() }
+    }
+    override func rightMouseUp(with e: NSEvent) { onMenu?() }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSTextFieldDelegate, NSWindowDelegate {
@@ -186,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         Updater.shared.start()
         CrashReporter.start()
         setupLoginItem()
-        // 로그인할 때 자동으로 뜬 경우에는 창을 띄우지 않고 이음둥둥이만 — 창은 둥둥이 메뉴나 ⌥⇧Space 로
+        // 로그인할 때 자동으로 뜬 경우에는 창을 띄우지 않고 이음둥둥이만 — 창은 둥둥이 클릭이나 ⌥⇧Space 로
         let ev = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = ev?.eventID == kAEOpenApplication
             && ev?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -334,7 +362,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         dung = DungView(frame: NSRect(x: W - M, y: (H - M) / 2, width: M, height: M))
         dung.onHover = { [weak self] in self?.expandDung() }
-        dung.onClick = { [weak self] in self?.popUpDungMenu() }
+        dung.onClick = { [weak self] in self?.showWindow() }
+        dung.onMenu = { [weak self] in self?.popUpDungMenu() }
         dung.onMoved = { [weak self] in self?.saveDungPosition() }
         root.addSubview(dung)
         dungPanel = p
@@ -418,8 +447,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             let i = m.addItem(withTitle: title, action: action, keyEquivalent: "")
             i.target = self; i.tag = hours
         }
-        add("이음 열기", #selector(openFromDung))
-        m.addItem(.separator())
         add("1시간 스누즈", #selector(snoozeDung(_:)), hours: 1)
         add("3시간 스누즈", #selector(snoozeDung(_:)), hours: 3)
         add("1일 스누즈", #selector(snoozeDung(_:)), hours: 24)
@@ -428,7 +455,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    @objc func openFromDung() { showWindow() }
     @objc func hideFromDung() { hideDung() }
 
     @objc func snoozeDung(_ i: NSMenuItem) {
